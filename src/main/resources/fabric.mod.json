@@ -1,0 +1,41 @@
+{
+	"schemaVersion": 1,
+	"id": "ifyousayablockthatblockisdeleted",
+	"version": "${version}",
+	"name": "IfYouSayABlockThatBlockIsDeleted",
+	"description": "This is an example description! Tell everyone what your mod is about!",
+	"authors": [
+		"Me!"
+	],
+	"contact": {
+		"homepage": "https://fabricmc.net/",
+		"sources": "https://github.com/FabricMC/fabric-example-mod"
+	},
+	"license": "All-Rights-Reserved",
+	"icon": "assets/ifyousayablockthatblockisdeleted/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"me.hiresh.ifyousayablockthatblockisdeleted.IfYouSayABlockThatBlockIsDeleted"
+		],
+		"client": [
+			"me.hiresh.ifyousayablockthatblockisdeleted.client.IfYouSayABlockThatBlockIsDeletedClient"
+		],
+		"fabric-datagen": [
+			"me.hiresh.ifyousayablockthatblockisdeleted.client.IfYouSayABlockThatBlockIsDeletedDataGenerator"
+		]
+	},
+	"mixins": [
+		"ifyousayablockthatblockisdeleted.mixins.json",
+		{
+			"config": "ifyousayablockthatblockisdeleted.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
