@@ -3,13 +3,12 @@
 	"id": "ifyousayablockthatblockisdeleted",
 	"version": "${version}",
 	"name": "IfYouSayABlockThatBlockIsDeleted",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"description": "Deletes nearby blocks of any type you say out loud.",
 	"authors": [
-		"Me!"
+		"Sol4r"
 	],
 	"contact": {
-		"homepage": "https://fabricmc.net/",
-		"sources": "https://github.com/FabricMC/fabric-example-mod"
+		"sources": "https://github.com/Sol4rOnGit/IfYouSayABlockThatBlockIsDeleted"
 	},
 	"license": "All-Rights-Reserved",
 	"icon": "assets/ifyousayablockthatblockisdeleted/icon.png",
@@ -23,6 +22,9 @@
 		],
 		"fabric-datagen": [
 			"me.hiresh.ifyousayablockthatblockisdeleted.client.IfYouSayABlockThatBlockIsDeletedDataGenerator"
+		],
+		"voicechat": [
+			"me.hiresh.ifyousayablockthatblockisdeleted.client.VoiceChatImplementation"
 		]
 	},
 	"mixins": [
@@ -36,6 +38,7 @@
 		"fabricloader": ">=0.20.1",
 		"minecraft": "~1.21.11",
 		"java": ">=21",
-		"fabric-api": "*"
+		"fabric-api": "*",
+		"voicechat": ">=1.21.11-2.6.0"
 	}
 }
