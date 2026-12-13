@@ -1,8 +1,6 @@
 package me.hiresh.ifyousayablockthatblockisdeleted.client;
 
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
 import org.vosk.LibVosk;
 import org.vosk.LogLevel;
 import org.vosk.Model;
@@ -17,8 +15,6 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.LinkedHashSet;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -41,7 +37,6 @@ public class VoskSTT {
 
     private final Consumer<String> onTranscript;
     private volatile Model model;
-    private volatile String blockGrammarJson;
 
     public VoskSTT(Consumer<String> onTranscript) {
         this.onTranscript = onTranscript;
@@ -70,7 +65,6 @@ public class VoskSTT {
                 return;
             }
 
-            this.blockGrammarJson = buildBlockGrammarJson();
             this.model = new Model(modelPath.toAbsolutePath().toString());
             System.out.println("[IfYouSayABlock] Vosk ready! Model loaded from: " + modelPath.toAbsolutePath());
         } catch (Exception e) {
@@ -118,34 +112,6 @@ public class VoskSTT {
         }
     }
 
-    private String buildBlockGrammarJson() {
-        Set<String> phrases = new LinkedHashSet<>();
-        for (Identifier id : BuiltInRegistries.BLOCK.keySet()) {
-            String path = id.getPath(); // e.g., "oak_planks", "diamond_ore", "stone"
-            if (path.equals("air") || path.equals("cave_air") || path.equals("void_air")) {
-                continue;
-            }
-            String spoken = path.replace('_', ' ');
-            phrases.add(spoken);
-            for (String word : spoken.split(" ")) {
-                if (word.length() > 1) {
-                    phrases.add(word);
-                }
-            }
-        }
-        phrases.add("[unk]");
-
-        StringBuilder sb = new StringBuilder("[");
-        boolean first = true;
-        for (String phrase : phrases) {
-            if (!first) sb.append(',');
-            sb.append('"').append(phrase).append('"');
-            first = false;
-        }
-        sb.append(']');
-        return sb.toString();
-    }
-
     private Path resolveModelPath(Path baseDir) {
         Path direct = baseDir.resolve(MODEL_NAME);
         if (Files.isDirectory(direct.resolve("am")) || Files.isDirectory(direct.resolve("conf"))) {
@@ -165,10 +131,7 @@ public class VoskSTT {
         }
 
         executor.submit(() -> {
-            try (Recognizer recognizer = (blockGrammarJson != null)
-                    ? new Recognizer(activeModel, SAMPLE_RATE, blockGrammarJson)
-                    : new Recognizer(activeModel, SAMPLE_RATE)) {
-
+            try (Recognizer recognizer = new Recognizer(activeModel, SAMPLE_RATE)) {
                 int chunkSize = 4096;
                 for (int offset = 0; offset < pcm16kMonoBytes.length; offset += chunkSize) {
                     int length = Math.min(chunkSize, pcm16kMonoBytes.length - offset);
