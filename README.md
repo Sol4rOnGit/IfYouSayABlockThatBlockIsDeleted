@@ -1,6 +1,6 @@
-# IfYouSayABlockThatBlockIsDeleted
+# If You Say A Block, That Block Is Deleted
 
-This block should use the Simple Voice Chat API, take in what you say translate it on the client, pass it to the server and then delete the associated block given a match.
+This block should use the Simple Voice Chat API, take in what you say translate it on the client, pass it to the server and then delete the associated block given a match in a radious around you.
 
 ## Setup
 
