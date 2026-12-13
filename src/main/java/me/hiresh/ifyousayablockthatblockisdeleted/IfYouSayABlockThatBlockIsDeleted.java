@@ -22,6 +22,8 @@ public class IfYouSayABlockThatBlockIsDeleted implements ModInitializer {
 		// Proceed with mild caution.
 
 		LOGGER.info("Hello Fabric world!");
+
+		BlockDeletionHandler.register();
 	}
 
 	public static Identifier id(String path) {
