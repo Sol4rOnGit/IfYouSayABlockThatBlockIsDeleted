@@ -1,8 +1,9 @@
 package me.hiresh.ifyousayablockthatblockisdeleted.client;
 
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import org.vosk.LibVosk;
 import org.vosk.LogLevel;
 import org.vosk.Model;
@@ -17,10 +18,9 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.LinkedHashSet;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,9 +29,10 @@ import java.util.zip.ZipInputStream;
 
 public class VoskSTT {
     private static final float SAMPLE_RATE = 16000.0f;
-    private static final String MODEL_NAME = "vosk-model-small-en-us-0.15";
+    private static final String MODEL_NAME = "vosk-model-en-us-0.22-lgraph";
     private static final String MODEL_URL = "https://alphacephei.com/vosk/models/" + MODEL_NAME + ".zip";
     private static final Pattern TEXT_JSON_PATTERN = Pattern.compile("\"text\"\\s*:\\s*\"([^\"]*)\"");
+    private static final long NO_MODEL_NOTICE_COOLDOWN_MS = 10_000L;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "IfYouSayABlock-Vosk-Worker");
@@ -40,8 +41,8 @@ public class VoskSTT {
     });
 
     private final Consumer<String> onTranscript;
+    private final AtomicLong lastNoModelNoticeMs = new AtomicLong(0L);
     private volatile Model model;
-    private volatile String blockGrammarJson;
 
     public VoskSTT(Consumer<String> onTranscript) {
         this.onTranscript = onTranscript;
@@ -60,21 +61,24 @@ public class VoskSTT {
             Path modelPath = resolveModelPath(baseDir);
 
             if (modelPath == null) {
-                System.out.println("[IfYouSayABlock] Vosk model missing. Downloading " + MODEL_NAME + " (~40MB)...");
+                notifyStatus(
+                        "No model loaded yet — downloading " + MODEL_NAME + " (probably your first time).",
+                        ChatFormatting.YELLOW
+                );
                 downloadAndExtractModel(baseDir);
+                notifyStatus("Done downloading!", ChatFormatting.GREEN);
                 modelPath = resolveModelPath(baseDir);
             }
 
             if (modelPath == null) {
-                System.err.println("[IfYouSayABlock] Failed to prepare Vosk model in " + baseDir);
+                notifyStatus("No model loaded — failed to prepare " + MODEL_NAME + ".", ChatFormatting.RED);
                 return;
             }
 
-            this.blockGrammarJson = buildBlockGrammarJson();
             this.model = new Model(modelPath.toAbsolutePath().toString());
-            System.out.println("[IfYouSayABlock] Vosk ready! Model loaded from: " + modelPath.toAbsolutePath());
+            notifyStatus("Vosk ready! Model loaded.", ChatFormatting.GREEN);
         } catch (Exception e) {
-            System.err.println("[IfYouSayABlock] Vosk setup failed: " + e.getMessage());
+            notifyStatus("No model loaded — Vosk setup failed: " + e.getMessage(), ChatFormatting.RED);
             e.printStackTrace();
         }
     }
@@ -118,34 +122,6 @@ public class VoskSTT {
         }
     }
 
-    private String buildBlockGrammarJson() {
-        Set<String> phrases = new LinkedHashSet<>();
-        for (Identifier id : BuiltInRegistries.BLOCK.keySet()) {
-            String path = id.getPath(); // e.g., "oak_planks", "diamond_ore", "stone"
-            if (path.equals("air") || path.equals("cave_air") || path.equals("void_air")) {
-                continue;
-            }
-            String spoken = path.replace('_', ' ');
-            phrases.add(spoken);
-            for (String word : spoken.split(" ")) {
-                if (word.length() > 1) {
-                    phrases.add(word);
-                }
-            }
-        }
-        phrases.add("[unk]");
-
-        StringBuilder sb = new StringBuilder("[");
-        boolean first = true;
-        for (String phrase : phrases) {
-            if (!first) sb.append(',');
-            sb.append('"').append(phrase).append('"');
-            first = false;
-        }
-        sb.append(']');
-        return sb.toString();
-    }
-
     private Path resolveModelPath(Path baseDir) {
         Path direct = baseDir.resolve(MODEL_NAME);
         if (Files.isDirectory(direct.resolve("am")) || Files.isDirectory(direct.resolve("conf"))) {
@@ -160,15 +136,24 @@ public class VoskSTT {
 
     public void transcribeAsync(byte[] pcm16kMonoBytes) {
         Model activeModel = this.model;
-        if (activeModel == null || pcm16kMonoBytes == null || pcm16kMonoBytes.length == 0) {
+        if (activeModel == null) {
+            long now = System.currentTimeMillis();
+            long prev = lastNoModelNoticeMs.get();
+            if (now - prev >= NO_MODEL_NOTICE_COOLDOWN_MS && lastNoModelNoticeMs.compareAndSet(prev, now)) {
+                notifyStatus(
+                        "No model loaded yet — if it's your first time, it is probably still downloading.",
+                        ChatFormatting.GOLD
+                );
+            }
+            return;
+        }
+
+        if (pcm16kMonoBytes == null || pcm16kMonoBytes.length == 0) {
             return;
         }
 
         executor.submit(() -> {
-            try (Recognizer recognizer = (blockGrammarJson != null)
-                    ? new Recognizer(activeModel, SAMPLE_RATE, blockGrammarJson)
-                    : new Recognizer(activeModel, SAMPLE_RATE)) {
-
+            try (Recognizer recognizer = new Recognizer(activeModel, SAMPLE_RATE)) {
                 int chunkSize = 4096;
                 for (int offset = 0; offset < pcm16kMonoBytes.length; offset += chunkSize) {
                     int length = Math.min(chunkSize, pcm16kMonoBytes.length - offset);
@@ -185,6 +170,19 @@ public class VoskSTT {
             } catch (Exception e) {
                 System.err.println("[IfYouSayABlock] Vosk transcription error: " + e.getMessage());
                 e.printStackTrace();
+            }
+        });
+    }
+
+    private void notifyStatus(String text, ChatFormatting color) {
+        System.out.println("[IfYouSayABlock] " + text);
+        Minecraft client = Minecraft.getInstance();
+        client.execute(() -> {
+            if (client.player != null) {
+                Component msg = Component.literal("[IfYouSayABlock] ")
+                        .withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
+                        .append(Component.literal(text).withStyle(color));
+                client.player.displayClientMessage(msg, false);
             }
         });
     }
