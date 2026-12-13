@@ -3,17 +3,20 @@ package me.hiresh.ifyousayablockthatblockisdeleted.client;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.function.Consumer;
 
 public class MicBuffer {
 
-    private static final double AMPLITUDE_THRESHOLD = 900.0;
-
-    private static final long SILENCE_TIMEOUT_MS = 300;
-
+    private static final double START_THRESHOLD = 450.0;
+    private static final double KEEP_ALIVE_THRESHOLD = 250.0;
+    private static final long SILENCE_TIMEOUT_MS = 450;
     private static final long MIN_CLIP_MS = 250;
+    private static final int PRE_ROLL_FRAMES = 15; // ~300ms at 20ms per SVC frame
 
     private final ByteArrayOutputStream pcm16kBuffer = new ByteArrayOutputStream();
+    private final Deque<byte[]> preRoll = new ArrayDeque<>(PRE_ROLL_FRAMES);
     private final Consumer<byte[]> onClipReady;
 
     private boolean recording = false;
@@ -31,17 +34,33 @@ public class MicBuffer {
 
         long now = System.currentTimeMillis();
         double rms = calculateRms(samples);
+        byte[] frameBytes = downsampleWithBoxFilter(samples, downsampleStep);
 
-        if (rms >= AMPLITUDE_THRESHOLD) {
-            if (!recording) {
-                recording = true;
-                clipStartMs = now;
-                pcm16kBuffer.reset();
+        if (!recording) {
+            if (preRoll.size() >= PRE_ROLL_FRAMES) {
+                preRoll.removeFirst();
             }
-            lastLoudMs = now;
-            appendDownsampledBytes(samples, downsampleStep);
-        } else if (recording && (now - lastLoudMs) >= SILENCE_TIMEOUT_MS) {
-            flushIfValid(now);
+            preRoll.addLast(frameBytes);
+
+            if (rms >= START_THRESHOLD) {
+                recording = true;
+                clipStartMs = now - (preRoll.size() * 20L);
+                lastLoudMs = now;
+                pcm16kBuffer.reset();
+                for (byte[] buffered : preRoll) {
+                    pcm16kBuffer.write(buffered, 0, buffered.length);
+                }
+                preRoll.clear();
+            }
+        } else {
+            // Write ALL audio while recording so consonants/quiet syllables aren't clipped
+            pcm16kBuffer.write(frameBytes, 0, frameBytes.length);
+
+            if (rms >= KEEP_ALIVE_THRESHOLD) {
+                lastLoudMs = now;
+            } else if ((now - lastLoudMs) >= SILENCE_TIMEOUT_MS) {
+                flushIfValid(now);
+            }
         }
     }
 
@@ -63,15 +82,19 @@ public class MicBuffer {
         }
     }
 
-    private void appendDownsampledBytes(short[] samples, int step) {
+    private byte[] downsampleWithBoxFilter(short[] samples, int step) {
         int safeStep = Math.max(1, step);
-        int outCount = (samples.length + safeStep - 1) / safeStep;
+        int outCount = samples.length / safeStep;
         ByteBuffer out = ByteBuffer.allocate(outCount * 2).order(ByteOrder.LITTLE_ENDIAN);
 
-        for (int i = 0; i < samples.length; i += safeStep) {
-            out.putShort(samples[i]);
+        for (int i = 0; i + safeStep <= samples.length; i += safeStep) {
+            int sum = 0;
+            for (int j = 0; j < safeStep; j++) {
+                sum += samples[i + j];
+            }
+            out.putShort((short) (sum / safeStep));
         }
-        pcm16kBuffer.write(out.array(), 0, out.position());
+        return out.array();
     }
 
     private double calculateRms(short[] samples) {
