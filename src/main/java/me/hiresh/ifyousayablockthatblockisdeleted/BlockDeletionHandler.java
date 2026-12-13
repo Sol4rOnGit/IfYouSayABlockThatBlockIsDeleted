@@ -1,5 +1,6 @@
 package me.hiresh.ifyousayablockthatblockisdeleted;
 
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
@@ -11,53 +12,101 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 public class BlockDeletionHandler {
 
-    private static final int RADIUS = 8;
+    private static final int RADIUS = 24;
+    private static final int BLOCKS_PER_TICK = 2000;
+    private static final Deque<PendingDeletion> QUEUE = new ArrayDeque<>();
+
+    private record PendingDeletion(ServerLevel level, Deque<BlockPos> positions, Set<Block> targets, int deletedSoFar) {}
 
     public static void register() {
         PayloadTypeRegistry.playC2S().register(DeleteBlocksPayload.TYPE, DeleteBlocksPayload.CODEC);
 
         ServerPlayNetworking.registerGlobalReceiver(DeleteBlocksPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
-            context.server().execute(() -> deleteNearbyBlocks(player, payload.blockPath()));
+            context.server().execute(() -> enqueueDeletion(player, payload.blockPaths()));
         });
+
+        ServerTickEvents.END_SERVER_TICK.register(server -> tickQueue());
     }
 
-    private static void deleteNearbyBlocks(ServerPlayer player, String blockPath) {
-        if (player == null || blockPath == null || blockPath.isBlank()) {
+    private static void enqueueDeletion(ServerPlayer player, List<String> blockPaths) {
+        if (player == null || blockPaths == null || blockPaths.isEmpty()) {
             return;
         }
 
-        Identifier blockId = Identifier.tryParse(blockPath.contains(":") ? blockPath : "minecraft:" + blockPath);
-        if (blockId == null || !BuiltInRegistries.BLOCK.containsKey(blockId)) {
-            return;
+        Set<Block> targetBlocks = new HashSet<>();
+        for (String blockPath : blockPaths) {
+            if (blockPath == null || blockPath.isBlank()) {
+                continue;
+            }
+            Identifier blockId = Identifier.tryParse(blockPath.contains(":") ? blockPath : "minecraft:" + blockPath);
+            if (blockId != null && BuiltInRegistries.BLOCK.containsKey(blockId)) {
+                Block block = BuiltInRegistries.BLOCK.getValue(blockId);
+                if (block != Blocks.AIR && block != Blocks.CAVE_AIR && block != Blocks.VOID_AIR && block != Blocks.BEDROCK) {
+                    targetBlocks.add(block);
+                }
+            }
         }
 
-        Block targetBlock = BuiltInRegistries.BLOCK.getValue(blockId);
-        if (targetBlock == Blocks.AIR || targetBlock == Blocks.CAVE_AIR || targetBlock == Blocks.VOID_AIR || targetBlock == Blocks.BEDROCK) {
+        if (targetBlocks.isEmpty()) {
             return;
         }
 
         ServerLevel level = player.level();
         BlockPos center = player.blockPosition();
-        int removed = 0;
+        Deque<BlockPos> candidates = new ArrayDeque<>();
 
         for (int dx = -RADIUS; dx <= RADIUS; dx++) {
             for (int dy = -RADIUS; dy <= RADIUS; dy++) {
                 for (int dz = -RADIUS; dz <= RADIUS; dz++) {
-                    BlockPos pos = center.offset(dx, dy, dz);
-                    BlockState state = level.getBlockState(pos);
-                    if (state.is(targetBlock)) {
-                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
-                        removed++;
-                    }
+                    candidates.add(center.offset(dx, dy, dz));
                 }
             }
         }
 
-        if (removed > 0) {
-            System.out.println("[IfYouSayABlock] Deleted " + removed + "x " + blockId.getPath() + " near " + player.getName().getString());
+        QUEUE.addLast(new PendingDeletion(level, candidates, targetBlocks, 0));
+    }
+
+    private static void tickQueue() {
+        if (QUEUE.isEmpty()) {
+            return;
+        }
+
+        int budget = BLOCKS_PER_TICK;
+
+        while (budget > 0 && !QUEUE.isEmpty()) {
+            PendingDeletion current = QUEUE.peekFirst();
+            int deleted = current.deletedSoFar();
+
+            while (budget > 0 && !current.positions().isEmpty()) {
+                BlockPos pos = current.positions().pollFirst();
+                budget--;
+
+                BlockState state = current.level().getBlockState(pos);
+                if (current.targets().contains(state.getBlock())) {
+                    current.level().setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    deleted++;
+                }
+            }
+
+            if (current.positions().isEmpty()) {
+                QUEUE.pollFirst();
+                if (deleted > 0) {
+                    System.out.println("[IfYouSayABlock] Deleted " + deleted + " blocks across " + current.targets().size() + " types");
+                }
+            } else {
+                // Replace head with updated count while keeping remaining positions
+                QUEUE.pollFirst();
+                QUEUE.addFirst(new PendingDeletion(current.level(), current.positions(), current.targets(), deleted));
+            }
         }
     }
 }

@@ -8,17 +8,19 @@ import me.hiresh.ifyousayablockthatblockisdeleted.DeleteBlocksPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 
+import java.util.List;
+
 public class VoiceChatImplementation implements VoicechatPlugin {
 
     private static final BlockSpeechMatcher BLOCK_MATCHER = new BlockSpeechMatcher();
 
     public static final VoskSTT VOSK_STT = new VoskSTT(spokenText -> {
         System.out.println("[Vosk STT] Heard: " + spokenText);
-        String matchedBlock = BLOCK_MATCHER.matchBlockPath(spokenText);
-        if (matchedBlock != null) {
+        List<String> matchedBlocks = BLOCK_MATCHER.matchBlockPaths(spokenText);
+        if (!matchedBlocks.isEmpty()) {
             Minecraft.getInstance().execute(() -> {
                 if (Minecraft.getInstance().getConnection() != null) {
-                    ClientPlayNetworking.send(new DeleteBlocksPayload(matchedBlock));
+                    ClientPlayNetworking.send(new DeleteBlocksPayload(matchedBlocks));
                 }
             });
         }
@@ -29,14 +31,13 @@ public class VoiceChatImplementation implements VoicechatPlugin {
         VOSK_STT.transcribeAsync(clipBytes);
     });
 
-
     @Override
-    public String getPluginId(){
+    public String getPluginId() {
         return "ifyousayablockthatblockisdeleted";
     }
 
     @Override
-    public void initialize(VoicechatApi api){
+    public void initialize(VoicechatApi api) {
         System.out.println("IfYouSayABlockThatBlockIsDeleted SVC plugin initialized!");
     }
 
@@ -45,7 +46,7 @@ public class VoiceChatImplementation implements VoicechatPlugin {
         registration.registerEvent(ClientSoundEvent.class, this::OnClientSound);
     }
 
-    private void OnClientSound(ClientSoundEvent event){
+    private void OnClientSound(ClientSoundEvent event) {
         short[] rawAudio = event.getRawAudio();
         MIC_BUFFER.addSamples(rawAudio, 3);
     }
