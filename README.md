@@ -1,9 +1,9 @@
 # IfYouSayABlockThatBlockIsDeleted
 
+This block should use the Simple Voice Chat API, take in what you say translate it on the client, pass it to the server and then delete the associated block given a match.
+
 ## Setup
 
+If you are using this you must fork "vosk-model-small-en-us-0.15" and install it into "run/config/ifyousayablockthatblockisdeleted/"
+
 For setup instructions, please see the [Fabric Documentation page](https://docs.fabricmc.net/develop/getting-started/creating-a-project#setting-up) related to the IDE that you are using.
-
-## License
-
-This template is available under the CC0 license. Feel free to learn from it and incorporate it in your own projects.
